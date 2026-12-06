@@ -1,0 +1,1 @@
+// performs addition/integration on accelerometer output to get angle
