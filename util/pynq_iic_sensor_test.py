@@ -12,9 +12,11 @@ Expected when working:
   accel CTRL1_A = 0x07 before config / 0x57 after, mag IRA_REG_M = 0x48,
   board flat and still: accel z ~ +1 g, x/y ~ 0; gyro ~ 0 dps.
 
-Note: if a device ACKs but returns the wrong ID, check help(iic.send) for what
-`option` means in your PYNQ version (1 is assumed to be "repeated START, no
-STOP"); try option=0 if not.
+PYNQ's AxiIIC (pynq/lib/iic.py) calls the Xilinx C driver through cffi:
+buffers must be cffi `unsigned char[]`, and option=AxiIIC.REPEAT_START (1)
+keeps the bus for a repeated START. A probe of an address with no device
+fails with "Could not send I2C data"; the core is then reset so the bus is
+released for the next probe.
 """
 import time, struct
 from pynq import Overlay, MMIO
@@ -35,23 +37,37 @@ def clear_isr():                 # ISR bits are toggle-on-write: write back what
 def nacked():                    # ISR bit 1: no ACK received (address or data)
     return bool(regs.read(ISR) & 0x02)
 
+def recover():
+    """Reset the AXI IIC core. Needed if a transaction dies half-way: after a
+    send with REPEAT_START the core keeps holding the bus, and every later
+    send fails with 'Could not send I2C data' until it is reset."""
+    regs.write(0x040, 0xA)       # SOFTR: soft reset key
+    regs.write(0x100, 0x01)      # CR: re-enable the core
+    clear_isr()
+
 # ---- register helpers (7-bit addresses!) --------------------------------
+# PYNQ's AxiIIC passes buffers straight to C as `unsigned char *`, so they must
+# be cffi buffers, not bytes/bytearray.
+ffi = AxiIIC._ffi
+
 def write_reg(addr, reg, val):
-    iic.send(addr, bytes([reg, val]), 2)                    # ST, SAD+W, SUB, DATA, SP
+    iic.send(addr, ffi.new("unsigned char[]", [reg, val]), 2)   # ST, SAD+W, SUB, DATA, SP
 
 def read_regs(addr, reg, n=1, autoinc_bit=True):
     sub = reg | 0x80 if (n > 1 and autoinc_bit) else reg    # MSB of SUB = auto-increment
-    iic.send(addr, bytes([sub]), 1, option=1)               # option=1: repeated START, no STOP
-    buf = bytearray(n)
+    iic.send(addr, ffi.new("unsigned char[]", [sub]), 1,
+             option=AxiIIC.REPEAT_START)                    # keep the bus: repeated START next
+    buf = ffi.new("unsigned char[]", n)
     iic.receive(addr, buf, n)                               # SR, SAD+R, DATA..., NMAK, SP
-    return buf
+    return bytes(ffi.buffer(buf, n))
 
 def probe(name, addr, reg, expected):
     clear_isr()
     try:
         val = read_regs(addr, reg)[0]
     except Exception as e:
-        print(f"  {name:22s} @0x{addr:02X}: EXCEPTION {e!r}")
+        print(f"  {name:22s} @0x{addr:02X}: no response ({e})")
+        recover()                # release the bus so the next probe can run
         return False
     if nacked():
         print(f"  {name:22s} @0x{addr:02X}: no ACK (nothing at this address)")
