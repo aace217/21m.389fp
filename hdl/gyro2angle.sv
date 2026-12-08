@@ -86,6 +86,7 @@ module gyro2angle #(
             offset <= '0;
         end else if (tick) begin
             case (state)
+                // delay 0.5 s
                 S_DELAY: begin
                     if (cal_cnt == CNT_W'(CAL_DELAY - 1)) begin
                         cal_cnt <= '0;
@@ -94,6 +95,7 @@ module gyro2angle #(
                         cal_cnt <= cal_cnt + 1'b1;
                     end
                 end
+                // store average resting reading in offset
                 S_CAL: begin
                     cal_sum <= cal_sum + gyro_in;
                     if (cal_cnt == CNT_W'(CAL_SAMPLES - 1)) begin
