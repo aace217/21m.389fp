@@ -1,27 +1,19 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// Same definition as in draw_circle.sv, guarded so file order doesn't matter.
-`ifndef FPATH
-`ifdef SYNTHESIS
-`define FPATH(X) `"X`"
-`else /* ! SYNTHESIS */
-`define FPATH(X) `"../data/X`"
-`endif  /* ! SYNTHESIS */
-`endif  /* FPATH */
-
 // ============================================================================
 // draw_circle_w
 //   Plain-Verilog wrapper (for block-design module references) around
 //   draw_circle. See draw_circle.sv for details. Parameters are exposed
 //   with the same defaults as draw_circle, so they can be set from the
-//   block design's module-reference customization.
+//   block design's module-reference customization. TRIG_FNAME is not
+//   exposed (the `"X` stringify macro is SystemVerilog-only); change it in
+//   draw_circle.sv.
 //
 //   i_head_angle : head angle in degrees, 0-359 (unsigned 16-bit)
 //   rgb_pixel    : 24-bit RGB output (white shapes/text on black)
 // ============================================================================
 module draw_circle_w #(
-    parameter TRIG_FNAME = `FPATH(trig.mem),
     parameter SOURCE_ANGLE_DEG = 90,
     parameter CX = 640, CY = 360,
     parameter CIRCLE_R = 200, CIRCLE_THICKNESS = 4,
@@ -42,7 +34,6 @@ module draw_circle_w #(
     output wire [23:0] rgb_pixel
 );
 draw_circle #(
-    .TRIG_FNAME(TRIG_FNAME),
     .SOURCE_ANGLE_DEG(SOURCE_ANGLE_DEG),
     .CX(CX), .CY(CY),
     .CIRCLE_R(CIRCLE_R), .CIRCLE_THICKNESS(CIRCLE_THICKNESS),
