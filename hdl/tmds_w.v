@@ -36,9 +36,16 @@ module tmds_w (
     input  wire       v_sync,
     input  wire       active_draw,
 
+    // Explicit TMDS interface mapping: without it Vivado auto-infers the
+    // interface from the port names, matches only the clock pair, and raises
+    // "port map to DATA_P / DATA_N is missing" critical warnings.
+    (* X_INTERFACE_INFO = "digilentinc.com:interface:tmds:1.0 hdmi DATA_P" *)
     output wire [2:0] hdmi_tx_p,   // (blue, green, red)
+    (* X_INTERFACE_INFO = "digilentinc.com:interface:tmds:1.0 hdmi DATA_N" *)
     output wire [2:0] hdmi_tx_n,
+    (* X_INTERFACE_INFO = "digilentinc.com:interface:tmds:1.0 hdmi CLK_P" *)
     output wire       hdmi_clk_p,
+    (* X_INTERFACE_INFO = "digilentinc.com:interface:tmds:1.0 hdmi CLK_N" *)
     output wire       hdmi_clk_n
 );
 

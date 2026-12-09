@@ -4,8 +4,8 @@
 Rather than instantiating vsg (whose own job isn't under test here), this
 drives h_count/v_count/active_draw/new_frame directly from Python,
 replaying vsg's exact timing FSM at a much smaller resolution than the
-real 1280x720 HDMI signal (so a full-frame sweep -- and the 2-cycle BRAM
-read latency draw_circle pipelines against -- stays cheap to simulate).
+real 1280x720 HDMI signal (so a full-frame sweep -- and the 7-cycle
+pipeline latency draw_circle has -- stays cheap to simulate).
 draw_circle's own position/size parameters are scaled down to match via
 a `parameters=` build override; per test_hrtf_retriever.py's note, that's
 combined with `waves=False` rather than `waves=True`, since the two are
@@ -34,7 +34,7 @@ PROJ_PATH = Path(__file__).resolve().parent.parent
 RENDER_DIR = PROJ_PATH / "sim_build" / "draw_circle_frames"
 
 CLOCK_PERIOD_NS = 10
-BRAM_LATENCY = 2  # must match draw_circle's BRAM_LATENCY localparam
+TOTAL_LATENCY = 7  # must match draw_circle's TOTAL_LATENCY localparam
 
 # Scaled-down test "screen" timing (same shape of FSM as vsg.sv, much
 # smaller numbers so a full frame sweep is cheap).
@@ -77,15 +77,19 @@ def save_png(path, rgb):
 
 class VideoDriver:
     """Replays vsg.sv's h_count/v_count/active_draw/new_frame FSM into the
-    DUT every cycle, and -- accounting for draw_circle's BRAM_LATENCY-cycle
+    DUT every cycle, and -- accounting for draw_circle's TOTAL_LATENCY-cycle
     output delay -- accumulates completed frames of rgb_pixel into
     self.frames (list of (ACTIVE_V, ACTIVE_H, 3) uint8 arrays), appended as
-    each one finishes."""
+    each one finishes. Also checks, every cycle, that o_active_draw /
+    o_h_sync / o_v_sync are the inputs delayed by exactly TOTAL_LATENCY
+    cycles (self.ctrl_mismatches counts violations)."""
 
     def __init__(self, dut, timing):
         self.dut = dut
         self.t = timing
         self.frames = []
+        self.ctrl_mismatches = 0
+        self.ctrl_checked = 0
         cocotb.start_soon(self._run())
 
     async def _run(self):
@@ -95,6 +99,7 @@ class VideoDriver:
 
         h = v = 0
         pending = deque()
+        ctrl_pending = deque()
         frame = np.zeros((t["ACTIVE_V"], t["ACTIVE_H"], 3), dtype=np.uint8)
 
         while True:
@@ -102,16 +107,30 @@ class VideoDriver:
             end_of_frame = (v == total_v - 1) and end_of_hline
             active = (h < t["ACTIVE_H"]) and (v < t["ACTIVE_V"])
             new_frame = (h == t["ACTIVE_H"]) and (v == t["ACTIVE_V"] - 1)
+            h_sync = t["ACTIVE_H"] + t["H_FRONT"] <= h < t["ACTIVE_H"] + t["H_FRONT"] + t["H_SYNC"]
+            v_sync = t["ACTIVE_V"] + t["V_FRONT"] <= v < t["ACTIVE_V"] + t["V_FRONT"] + t["V_SYNC"]
 
             self.dut.h_count.value = h
             self.dut.v_count.value = v
             self.dut.active_draw.value = int(active)
             self.dut.new_frame.value = int(new_frame)
+            self.dut.h_sync.value = int(h_sync)
+            self.dut.v_sync.value = int(v_sync)
             pending.append((h, v, active))
+            ctrl_pending.append((int(active), int(h_sync), int(v_sync)))
 
             await RisingEdge(self.dut.pixel_clk)
 
-            if len(pending) > BRAM_LATENCY:
+            if len(ctrl_pending) > TOTAL_LATENCY:
+                expected = ctrl_pending.popleft()
+                got = (int(self.dut.o_active_draw.value),
+                       int(self.dut.o_h_sync.value),
+                       int(self.dut.o_v_sync.value))
+                self.ctrl_checked += 1
+                if got != expected:
+                    self.ctrl_mismatches += 1
+
+            if len(pending) > TOTAL_LATENCY:
                 ph, pv, pa = pending.popleft()
                 if pa:
                     px = int(self.dut.rgb_pixel.value)
@@ -164,6 +183,8 @@ async def test_draw_circle_frames(dut):
 
     dut.rst.value = 1
     dut.i_head_angle.value = 0
+    dut.h_sync.value = 0
+    dut.v_sync.value = 0
     for _ in range(5):
         await RisingEdge(dut.pixel_clk)
     dut.rst.value = 0
@@ -175,7 +196,9 @@ async def test_draw_circle_frames(dut):
     RENDER_DIR.mkdir(parents=True, exist_ok=True)
 
     # --- background / static geometry sanity (angle irrelevant here) ---
-    frame0 = await driver.render_angle(0)
+    # (first_frame, not render_angle: i_head_angle is already 0 from reset, and
+    # fewer simulated cycles keeps the Vivado debug database under lab-bc's size limit)
+    frame0 = await driver.first_frame()
     save_png(RENDER_DIR / "angle_000.png", frame0)
 
     assert is_black(frame0, 2, 2), "corner should be background black"
@@ -204,6 +227,21 @@ async def test_draw_circle_frames(dut):
     text_region = frame0[ty:ty + 7 * scale, tx:tx + 6 * 3 * scale]
     assert (text_region == 255).any(), "angle readout should draw at least one lit pixel"
 
+    # exact text alignment (guards against the text path and the shape path
+    # drifting out of sync): at angle 0 the readout is "000", and the '0'
+    # glyph's top row (font.mem row 0 = 0x0e = 01110) lights font columns
+    # 1-3. So the top-left lit pixel of the readout must be exactly at
+    # (tx + scale, ty), with nothing lit just above or just left of it.
+    assert is_white(frame0, tx + scale, ty), "text top-left lit pixel misaligned"
+    assert is_black(frame0, tx + scale, ty - 1), "text lit above its first row (misaligned)"
+    assert is_black(frame0, tx + scale - 1, ty), "text lit left of its first column (misaligned)"
+
+    # sync/enable pass-throughs must line up with the pixels exactly
+    assert driver.ctrl_checked > 1000, "should have checked many cycles of o_* control signals"
+    assert driver.ctrl_mismatches == 0, (
+        f"o_active_draw/o_h_sync/o_v_sync were not the inputs delayed by "
+        f"{TOTAL_LATENCY} cycles ({driver.ctrl_mismatches} mismatches)")
+
     # a radius that doesn't collide with the ear dots (+/-EAR_DOT_OFFSET=10)
     # or anything else static, so these points are only ever lit by the line
     probe_r = 15
@@ -217,10 +255,6 @@ async def test_draw_circle_frames(dut):
     save_png(RENDER_DIR / "angle_090.png", frame90)
     assert is_white(frame90, cx, cy + probe_r), "angle=90 line should extend along +y (down)"
     assert is_black(frame90, cx + probe_r, cy), "angle=90 line should NOT extend along +x"
-
-    # --- angle 225: just another example frame to look at ---
-    frame225 = await driver.render_angle(225)
-    save_png(RENDER_DIR / "angle_225.png", frame225)
 
 
 # Real 1280x720 timing (matches vsg.sv's own defaults), paired with

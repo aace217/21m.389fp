@@ -30,12 +30,20 @@
 // util/trig_to_mem.py) at coarse 8-bit (Q7, scale +/-127) precision --
 // plenty for a display this size. That table is only re-addressed once
 // per frame (on new_frame) or once at reset (for the static source
-// angle), so its 2-cycle BRAM latency settles well within a blanking
-// interval and nothing else needs to be pipelined to match it. The only
-// per-pixel BRAM access is the font lookup inside `digit_display`, which
-// internally delays its own output by that latency; this module delays
-// the rest of the drawing decision (and active_draw) by the same amount
-// so everything recombines in sync.
+// angle), and everything derived from it (dot/star positions, trig
+// products, the decimal digits) is registered, so it settles well within
+// a blanking interval.
+//
+// PIPELINING / LATENCY: every per-pixel path is pipelined so nothing is
+// longer than one multiply or one compare per cycle (74.25 MHz pixel
+// clock). rgb_pixel, o_active_draw, o_h_sync and o_v_sync are all
+// delayed by exactly TOTAL_LATENCY (= 7) cycles relative to
+// h_count/v_count/active_draw/h_sync/v_sync. Feed o_active_draw/o_h_sync/
+// o_v_sync (NOT the original vsg outputs) to the TMDS encoders along with
+// rgb_pixel, so the pixels stay aligned with their sync/enable signals.
+//   shapes (ring, dots, line, star) : 5 cycles, then OR'ed + registered = 6
+//   digit_display (angle readout)   : 6 cycles
+//   rgb mux (registered)            : 7 total
 module draw_circle #(
         parameter TRIG_FNAME = `FPATH(trig.mem),
         parameter SOURCE_ANGLE_DEG = 90,  // static angle of the virtual sound source
@@ -52,12 +60,22 @@ module draw_circle #(
         input wire [10:0] h_count,
         input wire [9:0] v_count,
         input wire active_draw,
+        input wire h_sync,
+        input wire v_sync,
         input wire new_frame,
         input wire [15:0] i_head_angle,  // degrees, 0-359
-        output logic [23:0] rgb_pixel
+        output logic [23:0] rgb_pixel,
+        // h_sync / v_sync / active_draw delayed to line up with rgb_pixel
+        output logic o_active_draw,
+        output logic o_h_sync,
+        output logic o_v_sync
     );
 
-    localparam BRAM_LATENCY = 2;
+    // shapes: 5 cycles + 1 cycle for the OR; text: 6; rgb register: +1
+    localparam SHAPE_LATENCY = 5;                    // filled_dot/ring/radial_line/star_marker
+    localparam TEXT_LATENCY = 6;                     // digit_display
+    localparam SHAPES_OR_LATENCY = SHAPE_LATENCY + 1; // must equal TEXT_LATENCY
+    localparam TOTAL_LATENCY = TEXT_LATENCY + 1;
 
     // ---------------------------------------------------------------
     // head angle: latched once per frame.
@@ -101,51 +119,72 @@ module draw_circle #(
     );
 
     // ---------------------------------------------------------------
-    // derived positions (Q7 fixed point: divide by 128 via >>> 7)
+    // derived positions (Q7 fixed point: divide by 128 via >>> 7), as
+    // registers (two stages: multiply, then shift/add) so the BRAM ->
+    // multiply -> add -> per-pixel-compare chain is broken up. These only
+    // change once per frame, so the extra cycles don't matter.
     // ---------------------------------------------------------------
+    logic signed [17:0] head_px_r, head_py_r, src_px_r, src_py_r;
     logic signed [11:0] head_dot_x, head_dot_y, src_x, src_y;
-    assign head_dot_x = CX + ((CIRCLE_R * cos_a) >>> 7);
-    assign head_dot_y = CY + ((CIRCLE_R * sin_a) >>> 7);
-    assign src_x = CX + ((CIRCLE_R * src_cos) >>> 7);
-    assign src_y = CY + ((CIRCLE_R * src_sin) >>> 7);
+
+    always_ff @(posedge pixel_clk) begin
+        if (rst) begin
+            head_px_r <= '0; head_py_r <= '0; src_px_r <= '0; src_py_r <= '0;
+            head_dot_x <= '0; head_dot_y <= '0; src_x <= '0; src_y <= '0;
+        end else begin
+            head_px_r <= CIRCLE_R * cos_a;
+            head_py_r <= CIRCLE_R * sin_a;
+            src_px_r <= CIRCLE_R * src_cos;
+            src_py_r <= CIRCLE_R * src_sin;
+            head_dot_x <= 12'(CX + (head_px_r >>> 7));
+            head_dot_y <= 12'(CY + (head_py_r >>> 7));
+            src_x <= 12'(CX + (src_px_r >>> 7));
+            src_y <= 12'(CY + (src_py_r >>> 7));
+        end
+    end
 
     // ---------------------------------------------------------------
-    // shape tests (all combinational, no BRAM involved)
+    // shape tests (each fully pipelined, SHAPE_LATENCY cycles, no BRAM)
     // ---------------------------------------------------------------
     logic ring_on, center_dot_on, left_ear_on, right_ear_on, line_on, head_dot_on, star_on;
 
     ring #(.CX(CX), .CY(CY), .OUTER_R(CIRCLE_R), .THICKNESS(CIRCLE_THICKNESS))
-        ring_inst (.h_count(h_count), .v_count(v_count), .ring_on(ring_on));
+        ring_inst (.clk(pixel_clk), .h_count(h_count), .v_count(v_count), .ring_on(ring_on));
 
     filled_dot #(.RADIUS(CENTER_DOT_R)) center_dot_inst (
-        .x(12'(CX)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(center_dot_on)
+        .clk(pixel_clk), .x(12'(CX)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(center_dot_on)
     );
 
     filled_dot #(.RADIUS(EAR_DOT_R)) left_ear_inst (
-        .x(12'(CX - EAR_DOT_OFFSET)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(left_ear_on)
+        .clk(pixel_clk), .x(12'(CX - EAR_DOT_OFFSET)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(left_ear_on)
     );
 
     filled_dot #(.RADIUS(EAR_DOT_R)) right_ear_inst (
-        .x(12'(CX + EAR_DOT_OFFSET)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(right_ear_on)
+        .clk(pixel_clk), .x(12'(CX + EAR_DOT_OFFSET)), .y(12'(CY)), .h_count(h_count), .v_count(v_count), .dot_on(right_ear_on)
     );
 
     filled_dot #(.RADIUS(HEAD_DOT_R)) head_dot_inst (
-        .x(head_dot_x), .y(head_dot_y), .h_count(h_count), .v_count(v_count), .dot_on(head_dot_on)
+        .clk(pixel_clk), .x(head_dot_x), .y(head_dot_y), .h_count(h_count), .v_count(v_count), .dot_on(head_dot_on)
     );
 
-    radial_line #(.CX(CX), .CY(CY), .LENGTH(CIRCLE_R), .THICKNESS(LINE_THICKNESS))
-        line_inst (.cos_a(cos_a), .sin_a(sin_a), .h_count(h_count), .v_count(v_count), .line_on(line_on));
+    radial_line #(.LENGTH(CIRCLE_R), .THICKNESS(LINE_THICKNESS)) line_inst (
+        .clk(pixel_clk), .cx(12'(CX)), .cy(12'(CY)), .cos_a(cos_a), .sin_a(sin_a),
+        .h_count(h_count), .v_count(v_count), .line_on(line_on)
+    );
 
     star_marker #(.SIZE(STAR_SIZE), .THICKNESS(STAR_THICKNESS)) star_inst (
-        .x(src_x), .y(src_y), .h_count(h_count), .v_count(v_count), .star_on(star_on)
+        .clk(pixel_clk), .x(src_x), .y(src_y), .h_count(h_count), .v_count(v_count), .star_on(star_on)
     );
 
     logic shapes_on;
-    assign shapes_on = ring_on | center_dot_on | left_ear_on | right_ear_on |
-                        line_on | head_dot_on | star_on;
+    always_ff @(posedge pixel_clk) begin
+        shapes_on <= ring_on | center_dot_on | left_ear_on | right_ear_on |
+                     line_on | head_dot_on | star_on;
+    end
 
     // ---------------------------------------------------------------
-    // angle readout text (internally delayed by its own font BRAM latency)
+    // angle readout text (TEXT_LATENCY cycles, same as shapes_on's
+    // SHAPES_OR_LATENCY)
     // ---------------------------------------------------------------
     logic text_on;
     digit_display #(
@@ -156,22 +195,24 @@ module draw_circle #(
     );
 
     // ---------------------------------------------------------------
-    // delay the non-BRAM shape decision and active_draw to match
-    // digit_display's BRAM latency, then recombine.
+    // delay active_draw to line up with shapes_on/text_on, register the
+    // final pixel, and delay all three video control signals by
+    // TOTAL_LATENCY to line up with rgb_pixel.
     // ---------------------------------------------------------------
-    logic shapes_on_d, active_draw_d;
-
-    pipeline #(.STAGES(BRAM_LATENCY), .DATA_SIZE(1)) shapes_pipe (
-        .clk(pixel_clk), .rst(rst), .in_val(shapes_on), .out_val(shapes_on_d)
-    );
-
-    pipeline #(.STAGES(BRAM_LATENCY), .DATA_SIZE(1)) active_draw_pipe (
+    logic active_draw_d;
+    pipeline #(.STAGES(TEXT_LATENCY), .DATA_SIZE(1)) active_draw_pipe (
         .clk(pixel_clk), .rst(rst), .in_val(active_draw), .out_val(active_draw_d)
     );
 
-    logic white;
-    assign white = active_draw_d & (shapes_on_d | text_on);
-    assign rgb_pixel = white ? 24'hFFFFFF : 24'h000000;
+    always_ff @(posedge pixel_clk) begin
+        rgb_pixel <= (active_draw_d & (shapes_on | text_on)) ? 24'hFFFFFF : 24'h000000;
+    end
+
+    pipeline #(.STAGES(TOTAL_LATENCY), .DATA_SIZE(3)) ctrl_pipe (
+        .clk(pixel_clk), .rst(rst),
+        .in_val({active_draw, h_sync, v_sync}),
+        .out_val({o_active_draw, o_h_sync, o_v_sync})
+    );
 
 endmodule
 

@@ -12,6 +12,11 @@
 //
 //   i_head_angle : head angle in degrees, 0-359 (unsigned 16-bit)
 //   rgb_pixel    : 24-bit RGB output (white shapes/text on black)
+//
+//   The drawing logic is pipelined: rgb_pixel is TOTAL_LATENCY (7) cycles
+//   behind h_count/v_count. o_active_draw / o_h_sync / o_v_sync are the
+//   input active_draw / h_sync / v_sync delayed by the same amount --
+//   connect THOSE (not the vsg outputs) to tmds_w along with rgb_pixel.
 // ============================================================================
 module draw_circle_w #(
     parameter SOURCE_ANGLE_DEG = 90,
@@ -29,9 +34,14 @@ module draw_circle_w #(
     input  wire [10:0] h_count,
     input  wire [9:0]  v_count,
     input  wire        active_draw,
+    input  wire        h_sync,
+    input  wire        v_sync,
     input  wire        new_frame,
     input  wire [15:0] i_head_angle,
-    output wire [23:0] rgb_pixel
+    output wire [23:0] rgb_pixel,
+    output wire        o_active_draw,
+    output wire        o_h_sync,
+    output wire        o_v_sync
 );
 draw_circle #(
     .SOURCE_ANGLE_DEG(SOURCE_ANGLE_DEG),
@@ -49,9 +59,14 @@ draw_circle #(
     .h_count(h_count),
     .v_count(v_count),
     .active_draw(active_draw),
+    .h_sync(h_sync),
+    .v_sync(v_sync),
     .new_frame(new_frame),
     .i_head_angle(i_head_angle),
-    .rgb_pixel(rgb_pixel)
+    .rgb_pixel(rgb_pixel),
+    .o_active_draw(o_active_draw),
+    .o_h_sync(o_h_sync),
+    .o_v_sync(o_v_sync)
 );
 endmodule
 
