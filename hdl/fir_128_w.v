@@ -18,9 +18,12 @@
 //
 //   data_in / data_in_valid : signed audio sample + one-clock strobe
 //   coeffs                  : signed Q1.15 taps
-//   data_out / data_out_valid : y[n] and a one-clock strobe 2 clocks after the
-//                               sample is accepted (first one on the
-//                               NUM_COEFFS-th sample)
+//   data_out / data_out_valid : y[n] and a one-clock strobe NUM_COEFFS + 3
+//                               clocks after the sample is accepted (first one
+//                               on the NUM_COEFFS-th sample)
+//
+//   Serial MAC (1 DSP): samples must be >= NUM_COEFFS + 3 clocks apart, and
+//   coeffs is latched when a sample is accepted.
 // ============================================================================
 module fir_128_w #(
     parameter NUM_COEFFS  = 128,

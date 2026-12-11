@@ -5,7 +5,9 @@ A Python reference model computes y[n] = sum_k c[k] * x[n-k] at full
 precision, then rounds half-up, drops COEFF_FRAC bits and saturates to
 DATA_WIDTH, the same as the hardware. A monitor coroutine collects every
 data_out value seen while data_out_valid is high and checks that the valid
-pulse is one cycle per accepted sample.
+pulse is one cycle per accepted sample. The DUT is a serial MAC, so samples
+must be spaced at least MIN_SPACING clocks apart and the output arrives
+LATENCY clocks after the sample is accepted.
 """
 import os
 import random
@@ -22,7 +24,9 @@ COEFF_WIDTH = 16
 DATA_WIDTH = 16
 COEFF_FRAC = 15
 CLOCK_PERIOD_NS = 10
-LATENCY = 2  # clocks from accepting x[n] to data_out_valid for y[n]
+LATENCY = NUM_COEFFS + 3  # clocks from accepting x[n] to data_out_valid for y[n]
+MIN_SPACING = NUM_COEFFS + 3  # fewest clocks between accepted samples (accept edge to accept edge)
+GAP = MIN_SPACING + 10  # default idle clocks after each sample (comfortably above the minimum)
 
 OUT_MAX = (1 << (DATA_WIDTH - 1)) - 1
 OUT_MIN = -(1 << (DATA_WIDTH - 1))
@@ -84,9 +88,9 @@ async def setup(dut, coeffs):
     return Monitor(dut)
 
 
-async def drive(dut, xs, gap=lambda: 0):
-    """Drive samples, each for one clock, with gap() idle cycles after each.
-    Returns the monitor cycle index at which each sample was accepted."""
+async def drive(dut, xs, gap=lambda: GAP):
+    """Drive samples, each for one clock, with gap() idle cycles after each
+    (the DUT needs MIN_SPACING - 1 of them between samples)."""
     for x in xs:
         # Drive the unsigned two's-complement pattern: vicoco formats negative
         # ints as "-<magnitude>", which is the wrong width for -2**(N-1).
@@ -131,7 +135,7 @@ async def test_no_valid_while_filling(dut):
     arrives LATENCY clocks after the NUM_COEFFS-th sample."""
     mon = await setup(dut, random_coeffs())
     xs = [random.randint(OUT_MIN, OUT_MAX) for _ in range(NUM_COEFFS - 1)]
-    await drive(dut, xs, gap=lambda: 2)
+    await drive(dut, xs)
     assert mon.values == [], f"got {len(mon.values)} pulses before taps filled"
     await drive(dut, [123])
     assert len(mon.values) == 1, f"expected 1 pulse, got {len(mon.values)}"
@@ -144,23 +148,62 @@ async def test_random_with_gaps(dut):
     coeffs = random_coeffs()
     mon = await setup(dut, coeffs)
     xs = [random.randint(OUT_MIN, OUT_MAX) for _ in range(NUM_COEFFS + 200)]
-    await drive(dut, xs, gap=lambda: random.randint(1, 4))
+    await drive(dut, xs, gap=lambda: random.randint(MIN_SPACING - 1, MIN_SPACING + 20))
     check_values(dut, mon, model(xs, coeffs))
-    # with >= 1 idle cycle between samples, pulses never touch
     for a, b in zip(mon.valid_cycles, mon.valid_cycles[1:]):
-        assert b - a >= 2, f"valid stayed high across cycles {a}, {b}"
+        assert b - a >= MIN_SPACING, f"valid pulses too close at cycles {a}, {b}"
 
 
 @cocotb.test()
-async def test_back_to_back(dut):
-    """data_in_valid held high: one output per cycle."""
+async def test_min_spacing_and_latency(dut):
+    """Samples at the fastest legal rate (one every MIN_SPACING clocks) all
+    produce correct outputs, each exactly LATENCY clocks after its accept."""
     coeffs = random_coeffs()
     mon = await setup(dut, coeffs)
-    xs = [random.randint(OUT_MIN, OUT_MAX) for _ in range(NUM_COEFFS + 100)]
-    await drive(dut, xs)
+    xs = [random.randint(OUT_MIN, OUT_MAX) for _ in range(NUM_COEFFS + 20)]
+    accept_cycles = []
+    for x in xs:
+        dut.data_in.value = x & ((1 << DATA_WIDTH) - 1)
+        dut.data_in_valid.value = 1
+        await RisingEdge(dut.clk)
+        accept_cycles.append(mon.cycle + 1)  # monitor counts this edge next
+        dut.data_in_valid.value = 0
+        await ClockCycles(dut.clk, MIN_SPACING - 1)
+    await ClockCycles(dut.clk, LATENCY + 3)
     check_values(dut, mon, model(xs, coeffs))
-    for a, b in zip(mon.valid_cycles, mon.valid_cycles[1:]):
-        assert b - a == 1, f"gap in back-to-back outputs at cycles {a}, {b}"
+    expect = [c + LATENCY for c in accept_cycles[NUM_COEFFS - 1:]]
+    assert mon.valid_cycles == expect, (
+        f"latency mismatch: first valid at {mon.valid_cycles[0]}, "
+        f"expected {expect[0]}"
+    )
+
+
+@cocotb.test()
+async def test_coeffs_latched(dut):
+    """coeffs may change at any time: each sample is filtered with the
+    coefficients present on the port when it was accepted."""
+    cs = [random_coeffs() for _ in range(NUM_COEFFS + 20)]
+    mon = await setup(dut, cs[0])
+    xs = [random.randint(OUT_MIN, OUT_MAX) for _ in range(len(cs))]
+    expected = []
+    hist = []
+    for n, (x, c) in enumerate(zip(xs, cs)):
+        dut.coeffs.value = pack_coeffs(c)
+        dut.data_in.value = x & ((1 << DATA_WIDTH) - 1)
+        dut.data_in_valid.value = 1
+        await RisingEdge(dut.clk)
+        dut.data_in_valid.value = 0
+        # scramble the port while the computation runs
+        for _ in range(MIN_SPACING + 5):
+            dut.coeffs.value = pack_coeffs(random_coeffs())
+            await RisingEdge(dut.clk)
+        hist.append(x)
+        if n >= NUM_COEFFS - 1:
+            acc = sum(c[k] * hist[n - k] for k in range(NUM_COEFFS))
+            y = (acc + (1 << (COEFF_FRAC - 1))) >> COEFF_FRAC
+            expected.append(max(OUT_MIN, min(OUT_MAX, y)))
+    await ClockCycles(dut.clk, LATENCY + 3)
+    check_values(dut, mon, expected)
 
 
 @cocotb.test()
