@@ -85,6 +85,12 @@ async def check_angle(dut, angle):
     latency = (NUM_COEFFS // COEFFS_PER_LINE) + 5
     await ClockCycles(dut.clk, latency + 10)
 
+    assert_outputs_match(dut, angle)
+
+
+def assert_outputs_match(dut, angle):
+    """Assert the current o_hrtf_l/o_hrtf_r equal the real HRTF data for
+    `angle` (which must be a multiple of 5)."""
     hrtf_l = retriever_out_to_list(dut.o_hrtf_l.value)
     hrtf_r = retriever_out_to_list(dut.o_hrtf_r.value)
     dut._log.info(f"o_hrtf_l = {hrtf_l}")
@@ -117,6 +123,45 @@ async def test_hrtf_retriever_random_angles(dut):
     angles = random.sample(range(0, 360, 5), 5)
     for angle in angles:
         await check_angle(dut, angle)
+
+
+LOAD_CYCLES = (NUM_COEFFS // COEFFS_PER_LINE) + 5 + 10   # same padding as check_angle
+
+
+async def reset_at_zero(dut):
+    """Start the clock, reset, and leave i_angle at 0 (which loads nothing)."""
+    cocotb.start_soon(Clock(dut.clk, CLOCK_PERIOD_NS, units="ns").start())
+    dut.rst.value = 1
+    dut.i_angle.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst.value = 0
+    await ClockCycles(dut.clk, 5)
+
+
+@cocotb.test()
+async def test_hrtf_retriever_angle_change(dut):
+    """Angle changes while the module is idle (no reset in between): each new
+    angle must replace the coefficients, including a jump back to a previous
+    angle and a change of a single 5-degree step."""
+    await reset_at_zero(dut)
+    for angle in [30, 200, 95, 100, 30, 355, 180, 5]:
+        dut.i_angle.value = angle
+        await ClockCycles(dut.clk, LOAD_CYCLES + 10)
+        assert_outputs_match(dut, angle)
+
+
+@cocotb.test()
+async def test_hrtf_retriever_angle_change_mid_load(dut):
+    """The angle changes while a load is still in flight (head tracking can do
+    this at any time): the module must end up with the coefficients for the
+    LAST angle, not the one it was busy loading and not stale ones."""
+    await reset_at_zero(dut)
+    for first, second in [(30, 200), (200, 95), (95, 355)]:
+        dut.i_angle.value = first
+        await ClockCycles(dut.clk, 20)           # well inside the ~37-cycle load
+        dut.i_angle.value = second
+        await ClockCycles(dut.clk, 2 * LOAD_CYCLES + 20)
+        assert_outputs_match(dut, second)
 
 
 def test_hrtf_retriever():

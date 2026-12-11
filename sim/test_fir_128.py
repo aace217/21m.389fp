@@ -88,7 +88,9 @@ async def drive(dut, xs, gap=lambda: 0):
     """Drive samples, each for one clock, with gap() idle cycles after each.
     Returns the monitor cycle index at which each sample was accepted."""
     for x in xs:
-        dut.data_in.value = x
+        # Drive the unsigned two's-complement pattern: vicoco formats negative
+        # ints as "-<magnitude>", which is the wrong width for -2**(N-1).
+        dut.data_in.value = x & ((1 << DATA_WIDTH) - 1)
         dut.data_in_valid.value = 1
         await RisingEdge(dut.clk)
         dut.data_in_valid.value = 0

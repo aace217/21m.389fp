@@ -96,9 +96,9 @@ module hrtf_retriever #(
             o_hrtf_l <= '0;
             o_hrtf_r <= '0;
         end else begin
-            angle_div_old <= angle_div;
             case (state)
                 IDLE : begin
+                    angle_div_old <= angle_div;
                     if (angle_div != angle_div_old) begin
                         mem_read_i <= angle_div * (NUM_COEFFS / COEFFS_PER_LINE);
                         i <= '0;
