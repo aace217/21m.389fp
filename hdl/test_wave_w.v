@@ -8,17 +8,20 @@
 //   exposed: the module's default picks the right path for simulation and
 //   synthesis (test_wave.mem).
 //
-//   Clock:  clk  - 100 MHz system clock
+//   Clock:  clk  - 74.25 MHz system clock (CLK_HZ)
 //   Reset:  rst  - active high, synchronous to clk
 //
-//   sample    : 16-bit UNSIGNED offset-binary 500 Hz sine (DC bias 0x8000,
+//   sample    : 16-bit UNSIGNED offset-binary 440 Hz sine (DC bias 0x8000,
 //               peak amplitude 0x4000). Feed straight to the DAC; do not flip
 //               the sign bit.
-//   valid_out : held high (after reset); a new sample every clock, so the
-//               tone is clk/32 = 3.125 MHz at 100 MHz. For DAC stress testing.
+//   valid_out : one-clock strobe, once per CLK_HZ*440/(SR*FREQ_HZ) clocks
+//               (9281 clocks = ~8 kHz by default), marking a fresh sample
 // ============================================================================
 module test_wave_w #(
-    parameter N_SAMPLES = 32
+    parameter N_SAMPLES = 8000,
+    parameter CLK_HZ    = 74_250_000,
+    parameter SR        = 8000,
+    parameter FREQ_HZ   = 440
 ) (
     (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 clk CLK" *)
     (* X_INTERFACE_PARAMETER = "ASSOCIATED_RESET rst" *)
@@ -31,7 +34,10 @@ module test_wave_w #(
 );
 
     test_wave #(
-        .N_SAMPLES(N_SAMPLES)
+        .N_SAMPLES(N_SAMPLES),
+        .CLK_HZ(CLK_HZ),
+        .SR(SR),
+        .FREQ_HZ(FREQ_HZ)
     ) u_test_wave (
         .clk(clk),
         .rst(rst),

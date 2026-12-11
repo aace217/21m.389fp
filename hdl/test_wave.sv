@@ -7,22 +7,31 @@
 `endif
 
 // ============================================================================
-// test_wave  (DAC "spam" version)
-//   Sine test tone from a 32-entry BRAM (data/test_wave.mem), stored as
-//   unsigned offset-binary: 16'h8000 + 16'h4000 * sin(2*pi*n/32), i.e. a DC
-//   bias of half of full scale and a peak amplitude of a quarter of full
-//   scale (range 0x4000..0xC000). This is already the format the MAX5216
-//   wants, so do NOT flip the sign bit downstream.
+// test_wave
+//   440 Hz sine test tone, following the scheme of sine_example.sv:
+//     - data/test_wave.mem holds 8000 precomputed samples = 1 second of a
+//       440 Hz sine at 8 kHz (exactly 440 cycles, so the wrap is seamless),
+//       stored as unsigned offset-binary: 16'h8000 + 16'h4000*sin(...), i.e.
+//       a DC bias of half of full scale and a peak amplitude of a quarter of
+//       full scale (range 0x4000..0xC000). This is already the format the
+//       MAX5216 wants, so do NOT flip the sign bit downstream.
+//     - the table is read at CYCLES_TO_WAIT = CLK_HZ*440 / (8000*FREQ_HZ)
+//       clocks per sample (same formula as sine_example.sv, done in 64-bit
+//       math so CLK_HZ*440 can't overflow, truncated once at the end).
+//       FREQ_HZ = 440, SR = 8000, CLK_HZ = 74.25 MHz -> 9281 clocks per
+//       sample (9281.25 truncated: 8000.27 Hz, 440.015 Hz tone).
+//       (Other FREQ_HZ values transpose the stored 440 Hz tone by changing
+//       the read rate.)
 //
-//   Deliberately NOT rate limited: the table index advances EVERY clock and
-//   valid_out is held high (after reset), so a new sample is presented on
-//   every clock. At 100 MHz that is a 100e6 / 32 = 3.125 MHz tone, and a
-//   downstream DAC writer will see sample_valid constantly (it drops samples
-//   that arrive while it is busy).
+//   sample changes only when valid_out pulses (once every CYCLES_TO_WAIT
+//   clocks, for exactly one clock), and holds its value in between.
 // ============================================================================
 module test_wave #(
         parameter WAVE_FNAME = `FPATH(test_wave.mem),
-        parameter N_SAMPLES = 32
+        parameter N_SAMPLES = 8000,
+        parameter CLK_HZ = 74_250_000,
+        parameter SR = 8000,
+        parameter FREQ_HZ = 440
     )(
         input logic clk,
         input logic rst,
@@ -30,7 +39,10 @@ module test_wave #(
         output logic valid_out
     );
 
-    logic [$clog2(N_SAMPLES)-1:0] mem_i;
+    localparam int CYCLES_TO_WAIT = (64'(CLK_HZ) * 440) / (SR * FREQ_HZ);
+
+    logic [$clog2(N_SAMPLES)-1:0] sample_count;
+    logic [$clog2(CYCLES_TO_WAIT)-1:0] counter;
     logic [15:0] dout;
 
     xilinx_single_port_ram_read_first #(
@@ -39,7 +51,7 @@ module test_wave #(
         .RAM_PERFORMANCE("HIGH_PERFORMANCE"),
         .INIT_FILE(WAVE_FNAME)
     ) test_wave_mem (
-        .addra(mem_i),
+        .addra(sample_count),
         .dina('0),
         .clka(clk),
         .wea(1'b0),
@@ -49,17 +61,22 @@ module test_wave #(
         .douta(dout)
     );
 
-    // The index steps every clock; the BRAM (2-clock read latency) is simply
-    // pipelined, so the output is the table delayed by a fixed 2 clocks.
+    // sample_count is stable for CYCLES_TO_WAIT clocks, so dout (2-clock read
+    // latency) has long settled to BRAM[sample_count] when the tick captures it.
     always_ff @(posedge clk) begin
         if (rst) begin
-            mem_i <= '0;
+            sample_count <= '0;
+            counter <= '0;
             sample <= 16'h8000;     // mid-scale = DC bias, i.e. silence
             valid_out <= 1'b0;
-        end else begin
-            mem_i <= (mem_i == N_SAMPLES - 1) ? '0 : mem_i + 1'b1;
+        end else if (counter == CYCLES_TO_WAIT - 1) begin
+            counter <= '0;
             sample <= dout;
             valid_out <= 1'b1;
+            sample_count <= (sample_count == N_SAMPLES - 1) ? '0 : sample_count + 1'b1;
+        end else begin
+            counter <= counter + 1'b1;
+            valid_out <= 1'b0;
         end
     end
 
