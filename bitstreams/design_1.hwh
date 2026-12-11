@@ -1,5 +1,5 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
-<EDKSYSTEM EDWVERSION="1.2" TIMESTAMP="Fri Dec 11 00:41:37 2026" VIVADOVERSION="2025.1">
+<EDKSYSTEM EDWVERSION="1.2" TIMESTAMP="Fri Dec 11 01:11:50 2026" VIVADOVERSION="2025.1">
 
   <SYSTEMINFO ARCH="zynq" BOARD="tul.com.tw:pynq-z2:part0:1.0" DEVICE="7z020" NAME="design_1" PACKAGE="clg400" SPEEDGRADE="-1"/>
 
@@ -1710,12 +1710,7 @@
             <CONNECTION INSTANCE="clk_wiz_0" PORT="clk_pixel"/>
           </CONNECTIONS>
         </PORT>
-        <PORT DIR="O" LEFT="15" NAME="Q" RIGHT="0" SIGIS="data" SIGNAME="c_counter_binary_0_Q">
-          <CONNECTIONS>
-            <CONNECTION INSTANCE="max5216_stereo_w_0" PORT="sample_l"/>
-            <CONNECTION INSTANCE="max5216_stereo_w_0" PORT="sample_r"/>
-          </CONNECTIONS>
-        </PORT>
+        <PORT DIR="O" LEFT="15" NAME="Q" RIGHT="0" SIGIS="data"/>
       </PORTS>
       <BUSINTERFACES/>
     </MODULE>
@@ -2322,6 +2317,7 @@
             <CONNECTION INSTANCE="fir_128_w_0" PORT="clk"/>
             <CONNECTION INSTANCE="fir_128_w_1" PORT="clk"/>
             <CONNECTION INSTANCE="c_counter_binary_0" PORT="CLK"/>
+            <CONNECTION INSTANCE="test_wave_w_0" PORT="clk"/>
           </CONNECTIONS>
         </PORT>
         <PORT DIR="O" NAME="locked" SIGIS="undef" SIGNAME="clk_wiz_0_locked">
@@ -2758,14 +2754,14 @@
             <CONNECTION INSTANCE="proc_sys_reset_0" PORT="peripheral_reset"/>
           </CONNECTIONS>
         </PORT>
-        <PORT DIR="I" LEFT="15" NAME="sample_l" RIGHT="0" SIGIS="undef" SIGNAME="c_counter_binary_0_Q">
+        <PORT DIR="I" LEFT="15" NAME="sample_l" RIGHT="0" SIGIS="undef" SIGNAME="test_wave_w_0_sample">
           <CONNECTIONS>
-            <CONNECTION INSTANCE="c_counter_binary_0" PORT="Q"/>
+            <CONNECTION INSTANCE="test_wave_w_0" PORT="sample"/>
           </CONNECTIONS>
         </PORT>
-        <PORT DIR="I" LEFT="15" NAME="sample_r" RIGHT="0" SIGIS="undef" SIGNAME="c_counter_binary_0_Q">
+        <PORT DIR="I" LEFT="15" NAME="sample_r" RIGHT="0" SIGIS="undef" SIGNAME="test_wave_w_0_sample">
           <CONNECTIONS>
-            <CONNECTION INSTANCE="c_counter_binary_0" PORT="Q"/>
+            <CONNECTION INSTANCE="test_wave_w_0" PORT="sample"/>
           </CONNECTIONS>
         </PORT>
         <PORT DIR="I" NAME="sample_valid" SIGIS="undef" SIGNAME="ilconstant_0_dout">
@@ -2843,6 +2839,7 @@
             <CONNECTION INSTANCE="gyro2angle_w_0" PORT="rst"/>
             <CONNECTION INSTANCE="fir_128_w_0" PORT="rst"/>
             <CONNECTION INSTANCE="fir_128_w_1" PORT="rst"/>
+            <CONNECTION INSTANCE="test_wave_w_0" PORT="rst"/>
           </CONNECTIONS>
         </PORT>
         <PORT CLKFREQUENCY="74255952" DIR="I" NAME="slowest_sync_clk" SIGIS="clk" SIGNAME="clk_wiz_0_clk_pixel">
@@ -4339,6 +4336,36 @@
             <CONNECTION INSTANCE="fir_128_w_1" PORT="data_in_valid"/>
           </CONNECTIONS>
         </PORT>
+      </PORTS>
+      <BUSINTERFACES/>
+    </MODULE>
+    <MODULE COREREVISION="1" FULLNAME="/test_wave_w_0" HWVERSION="1.0" INSTANCE="test_wave_w_0" IPTYPE="PERIPHERAL" IS_ENABLE="1" MODCLASS="PERIPHERAL" MODTYPE="test_wave_w" VLNV="xilinx.com:module_ref:test_wave_w:1.0">
+      <DOCUMENTS/>
+      <PARAMETERS>
+        <PARAMETER NAME="CLK_HZ" VALUE="100000000"/>
+        <PARAMETER NAME="N_SAMPLES" VALUE="32"/>
+        <PARAMETER NAME="SR" VALUE="16000"/>
+        <PARAMETER NAME="Component_Name" VALUE="design_1_test_wave_w_0_0"/>
+        <PARAMETER NAME="EDK_IPTYPE" VALUE="PERIPHERAL"/>
+      </PARAMETERS>
+      <PORTS>
+        <PORT CLKFREQUENCY="74255952" DIR="I" NAME="clk" SIGIS="clk" SIGNAME="clk_wiz_0_clk_pixel">
+          <CONNECTIONS>
+            <CONNECTION INSTANCE="clk_wiz_0" PORT="clk_pixel"/>
+          </CONNECTIONS>
+        </PORT>
+        <PORT DIR="I" NAME="rst" POLARITY="ACTIVE_HIGH" SIGIS="rst" SIGNAME="proc_sys_reset_0_peripheral_reset">
+          <CONNECTIONS>
+            <CONNECTION INSTANCE="proc_sys_reset_0" PORT="peripheral_reset"/>
+          </CONNECTIONS>
+        </PORT>
+        <PORT DIR="O" LEFT="15" NAME="sample" RIGHT="0" SIGIS="undef" SIGNAME="test_wave_w_0_sample">
+          <CONNECTIONS>
+            <CONNECTION INSTANCE="max5216_stereo_w_0" PORT="sample_l"/>
+            <CONNECTION INSTANCE="max5216_stereo_w_0" PORT="sample_r"/>
+          </CONNECTIONS>
+        </PORT>
+        <PORT DIR="O" NAME="valid_out" SIGIS="undef"/>
       </PORTS>
       <BUSINTERFACES/>
     </MODULE>
