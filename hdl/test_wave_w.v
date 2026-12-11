@@ -11,9 +11,9 @@
 //   Clock:  clk  - 74.25 MHz system clock (CLK_HZ)
 //   Reset:  rst  - active high, synchronous to clk
 //
-//   sample    : 16-bit UNSIGNED offset-binary 440 Hz sine (DC bias 0x8000,
-//               peak amplitude 0x4000). Feed straight to the DAC; do not flip
-//               the sign bit.
+//   sample    : 16-bit SIGNED (two's complement) 440 Hz sine centered at 0
+//               (peak amplitude 0x4000). Feed to fir_128 / max5216_*, which
+//               handle the DAC bias.
 //   valid_out : one-clock strobe, once per CLK_HZ*440/(SR*FREQ_HZ) clocks
 //               (9281 clocks = ~8 kHz by default), marking a fresh sample
 // ============================================================================

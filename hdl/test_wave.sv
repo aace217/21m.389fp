@@ -11,10 +11,11 @@
 //   440 Hz sine test tone, following the scheme of sine_example.sv:
 //     - data/test_wave.mem holds 8000 precomputed samples = 1 second of a
 //       440 Hz sine at 8 kHz (exactly 440 cycles, so the wrap is seamless),
-//       stored as unsigned offset-binary: 16'h8000 + 16'h4000*sin(...), i.e.
-//       a DC bias of half of full scale and a peak amplitude of a quarter of
-//       full scale (range 0x4000..0xC000). This is already the format the
-//       MAX5216 wants, so do NOT flip the sign bit downstream.
+//       stored as signed 16-bit two's complement: 16'h4000*sin(...), i.e.
+//       centered at 0 with a peak amplitude of a quarter of full scale
+//       (range -0x4000..+0x4000). Same format as sound.sv / crumble.mem and
+//       what fir_128 expects; max5216_tx adds the DC bias (flips the sign
+//       bit) itself, so do NOT bias the signal here.
 //     - the table is read at CYCLES_TO_WAIT = CLK_HZ*440 / (8000*FREQ_HZ)
 //       clocks per sample (same formula as sine_example.sv, done in 64-bit
 //       math so CLK_HZ*440 can't overflow, truncated once at the end).
@@ -67,7 +68,7 @@ module test_wave #(
         if (rst) begin
             sample_count <= '0;
             counter <= '0;
-            sample <= 16'h8000;     // mid-scale = DC bias, i.e. silence
+            sample <= 16'h0000;     // zero = silence
             valid_out <= 1'b0;
         end else if (counter == CYCLES_TO_WAIT - 1) begin
             counter <= '0;
