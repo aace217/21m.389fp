@@ -62,7 +62,7 @@ module test_wave #(
     );
 
     // sample_count is stable for CYCLES_TO_WAIT clocks, so dout (2-clock read
-    // latency) has long settled to BRAM[sample_count] when the tick captures it.
+    // latency) has long settled to BRAM[smple_count] when the tick captures it
     always_ff @(posedge clk) begin
         if (rst) begin
             sample_count <= '0;
