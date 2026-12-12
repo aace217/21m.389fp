@@ -19,7 +19,7 @@
 //   connect THOSE (not the vsg outputs) to tmds_w along with rgb_pixel.
 // ============================================================================
 module draw_circle_w #(
-    parameter SOURCE_ANGLE_DEG = 90,
+    parameter SOURCE_ANGLE_DEG = 0,
     parameter CX = 640, CY = 360,
     parameter CIRCLE_R = 200, CIRCLE_THICKNESS = 4,
     parameter CENTER_DOT_R = 8,

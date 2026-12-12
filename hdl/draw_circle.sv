@@ -46,7 +46,7 @@
 //   rgb mux (registered)            : 7 total
 module draw_circle #(
         parameter TRIG_FNAME = `FPATH(trig.mem),
-        parameter SOURCE_ANGLE_DEG = 90,  // static angle of the virtual sound source
+        parameter SOURCE_ANGLE_DEG = 0,  // static angle of the virtual sound source
         parameter CX = 640, CY = 360,
         parameter CIRCLE_R = 200, CIRCLE_THICKNESS = 4,
         parameter CENTER_DOT_R = 8,
